@@ -1,0 +1,27 @@
+name: Auf itch.io hochladen
+on:
+  push:
+    branches: [main]
+    paths: ["web/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  butler:
+    runs-on: ubuntu-latest
+    env:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      # Format: itch-benutzername/spielname  (aus der itch-URL: benutzername.itch.io/spielname)
+      ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: butler holen
+        run: |
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler
+          chmod +x butler/butler
+      - name: Hochladen (ohne .gz-Kopien)
+        run: |
+          ./butler/butler push web "$ITCH_TARGET:html5" \
+            --ignore "*.gz" --ignore ".gdignore" --ignore "*.import" \
+            --userversion "${GITHUB_SHA::7}"
