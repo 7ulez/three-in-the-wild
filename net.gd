@@ -245,13 +245,45 @@ var _p2p: P2P = null
 var p2p_code: String = ""          # Spiel-Code zum Weitergeben (nur im WebRTC-Modus)
 
 
+var lobby: Lobby = null
+var _lobby_t: float = 0.0
+
+
+func _make_lobby(code: String, host: bool) -> void:
+	if lobby == null:
+		lobby = Lobby.new()
+		lobby.name = "Lobby"
+		add_child(lobby)
+		lobby.copy_invite.connect(func() -> void: _do_copy(invite_text(), "Einladung kopiert - jetzt an deine Freunde schicken."))
+		lobby.copy_code.connect(func() -> void: _do_copy(p2p_code, "Code kopiert: %s" % p2p_code))
+	lobby.build(code, host)
+	lobby.set_players(_player_names())
+
+
+func _do_copy(text: String, ok_msg: String) -> void:
+	if _copy_text(text):
+		lobby.show_feedback(ok_msg, true)
+	else:
+		lobby.show_feedback("Kopieren geht hier nicht - sag deinen Freunden diesen Code: %s" % p2p_code, false)
+
+
+func _player_names() -> Array:
+	var l: Array = ["%s (du)" % Game.player_name]
+	for k in avatars.keys():
+		var av: RemoteAvatar = avatars[k]
+		if av.label != null:
+			l.append(av.label.text)
+	return l
+
+
 func _p2p_host_ready(code: String) -> void:
 	p2p_code = code
 	status = "Host (WebRTC) - Code %s" % code
 	print("P2P-Code: ", code)
 	if main.player != null:
 		main.player.hud.set_invite(code)
-		main.player.toast("Dein Spiel-Code: %s  (K = Einladung kopieren)" % code, 8.0)
+	_make_lobby(code, true)
+	lobby.open()
 
 
 func _p2p_failed(msg: String) -> void:
@@ -280,11 +312,18 @@ func invite_text() -> String:
 	return "Three in the Wild - Spiel-Code: %s" % p2p_code
 
 
+## In die Zwischenablage kopieren. Im Browser (auch im itch-Iframe) klappt document.execCommand, navigator.clipboard ist dort oft gesperrt.
+func _copy_text(text: String) -> bool:
+	if OS.has_feature("web"):
+		var js := "(function(t){ var ok = false; try { var ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, t.length); ok = document.execCommand('copy'); document.body.removeChild(ta); } catch (e) { ok = false; } try { var c = document.querySelector('canvas'); if (c) c.focus(); } catch (e) {} if (!ok && navigator.clipboard) { navigator.clipboard.writeText(t).catch(function(){}); } return ok; })(%s)" % JSON.stringify(text)
+		return bool(JavaScriptBridge.eval(js, true))
+	DisplayServer.clipboard_set(text)
+	return true
+
+
 func _unhandled_key_input(e: InputEvent) -> void:
-	if p2p_code != "" and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_K:
-		DisplayServer.clipboard_set(invite_text())
-		if main.player != null:
-			main.player.toast("Einladung kopiert - jetzt an deine Freunde schicken.", 3.0)
+	if p2p_code != "" and lobby != null and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_K:
+		lobby.toggle()
 
 
 # ---------- Anmeldung (Passwort) ----------
@@ -423,6 +462,7 @@ func _on_connected() -> void:
 		p2p_code = Game.join_code
 		if main.player != null:
 			main.player.hud.set_invite(p2p_code)
+		_make_lobby(p2p_code, false)
 	rpc_id(1, "login", Game.password)
 	get_tree().create_timer(2.5).timeout.connect(func() -> void:
 		var mine := Leaderboard.my_load()
@@ -610,6 +650,11 @@ func assign_slot(s: int, snap: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
+	if lobby != null and lobby.visible:
+		_lobby_t -= delta
+		if _lobby_t <= 0.0:
+			_lobby_t = 0.5
+			lobby.set_players(_player_names())
 	if multiplayer.multiplayer_peer == null or main == null:
 		return
 	if main.player == null and not Game.dedicated:

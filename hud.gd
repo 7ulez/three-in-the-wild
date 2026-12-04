@@ -150,7 +150,7 @@ var _invite_label: Label = null
 func set_invite(code: String) -> void:
 	if _invite_panel == null:
 		return
-	_invite_label.text = "SPIEL-CODE  %s\nK = Einladung kopieren" % code
+	_invite_label.text = "SPIEL-CODE  %s\nK = Lobby (Code kopieren)" % code
 	_invite_panel.visible = code != ""
 
 
