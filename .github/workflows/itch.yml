@@ -1,0 +1,34 @@
+name: itch.io Deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: itch-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Web-Build vorbereiten (ohne .gz-Kopien)
+        run: |
+          mkdir build
+          rsync -a --exclude '*.gz' --exclude '.gdignore' --exclude '*.import' web/ build/
+          test -f build/index.html && test -f build/index.pck && test -f build/index.wasm
+          ls -la build
+
+      - name: Upload nach itch.io (butler)
+        uses: Ayowel/butler-to-itch@v1
+        with:
+          butler_key: ${{ secrets.BUTLER_API_KEY }}
+          itch_user: ${{ vars.ITCH_USER }}
+          itch_game: ${{ vars.ITCH_GAME }}
+          version: ${{ github.sha }}
+          files: |
+            html5 build
