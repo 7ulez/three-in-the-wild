@@ -5,12 +5,18 @@ extends CanvasLayer
 
 signal copy_invite
 signal copy_code
+signal start_pressed
+signal leave_pressed
+
+enum Mode { GAME, MENU_HOST, MENU_CLIENT }
 
 var _code_label: Label
 var _names: Label
 var _feedback: Label
 var _root: Control
 var _host: bool = true
+var _mode: int = Mode.GAME
+var _start_btn: Button = null
 
 
 func _init() -> void:
@@ -18,8 +24,9 @@ func _init() -> void:
 	visible = false
 
 
-func build(code: String, host: bool) -> void:
+func build(code: String, host: bool, mode: int = Mode.GAME) -> void:
 	_host = host
+	_mode = mode
 	for c in get_children():
 		c.queue_free()
 	_root = Control.new()
@@ -27,7 +34,7 @@ func build(code: String, host: bool) -> void:
 	_root.theme = UI.theme()
 	add_child(_root)
 	var dim := ColorRect.new()
-	dim.color = Color(0.0, 0.02, 0.04, 0.55)
+	dim.color = Color(0.0, 0.02, 0.04, 0.55 if mode == Mode.GAME else 0.35)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.add_child(dim)
 	var cc := CenterContainer.new()
@@ -52,9 +59,9 @@ func build(code: String, host: bool) -> void:
 	cp.add_theme_stylebox_override("panel", UI.sticker(Color("e8c547"), 14, 3.0, Vector4(10, 8, 10, 8)))
 	box.add_child(cp)
 	_code_label = Label.new()
-	_code_label.text = code
+	_code_label.text = code if code != "" else "Code wird erzeugt …"
 	_code_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_code_label.add_theme_font_size_override("font_size", 54)
+	_code_label.add_theme_font_size_override("font_size", 54 if code != "" else 30)
 	_code_label.add_theme_font_override("font", UI.f_head)
 	_code_label.add_theme_color_override("font_color", UI.INK)
 	cp.add_child(_code_label)
@@ -85,13 +92,50 @@ func build(code: String, host: bool) -> void:
 	_names.add_theme_color_override("font_color", UI.INK)
 	box.add_child(_names)
 
-	var go := Button.new()
-	go.text = "SPIEL FORTSETZEN"
-	go.custom_minimum_size = Vector2(0, 46)
-	go.add_theme_font_size_override("font_size", 18)
-	go.pressed.connect(close)
-	box.add_child(go)
-	box.add_child(_small("Mitspieler können auch später beitreten. Taste K öffnet die Lobby wieder."))
+	if mode == Mode.GAME:
+		var go := Button.new()
+		go.text = "SPIEL FORTSETZEN"
+		go.custom_minimum_size = Vector2(0, 46)
+		go.add_theme_font_size_override("font_size", 18)
+		go.pressed.connect(close)
+		box.add_child(go)
+		box.add_child(_small("Mitspieler können auch später beitreten. Taste K öffnet die Lobby wieder."))
+	elif mode == Mode.MENU_HOST:
+		_start_btn = Button.new()
+		_start_btn.text = "SPIEL STARTEN"
+		_start_btn.custom_minimum_size = Vector2(0, 58)
+		_start_btn.add_theme_font_size_override("font_size", 22)
+		UI.primary_button(_start_btn)
+		_start_btn.disabled = code == ""
+		_start_btn.pressed.connect(func() -> void: start_pressed.emit())
+		box.add_child(_start_btn)
+		box.add_child(_small("Starte, sobald alle da sind. Wer später kommt, steigt mit demselben Code mitten im Spiel ein."))
+		var lv := Button.new()
+		lv.text = "Lobby schließen"
+		lv.flat = true
+		lv.pressed.connect(func() -> void: leave_pressed.emit())
+		box.add_child(lv)
+	else:
+		var w := Label.new()
+		w.text = "Warte, bis der Host das Spiel startet …"
+		w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		w.add_theme_font_size_override("font_size", 18)
+		w.add_theme_color_override("font_color", UI.INK)
+		box.add_child(w)
+		var lv2 := Button.new()
+		lv2.text = "Verlassen"
+		lv2.custom_minimum_size = Vector2(0, 42)
+		lv2.pressed.connect(func() -> void: leave_pressed.emit())
+		box.add_child(lv2)
+
+
+## Code nachtragen (kommt erst, wenn der Vermittlungsdienst geantwortet hat).
+func set_code(code: String) -> void:
+	if _code_label != null and code != "":
+		_code_label.text = code
+		_code_label.add_theme_font_size_override("font_size", 54)
+	if _start_btn != null:
+		_start_btn.disabled = code == ""
 
 
 func _small(text: String) -> Label:
@@ -123,7 +167,7 @@ func open() -> void:
 
 func close() -> void:
 	visible = false
-	if not Game.touch:
+	if not Game.touch and _mode == Mode.GAME:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 

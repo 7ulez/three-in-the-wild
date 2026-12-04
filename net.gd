@@ -171,23 +171,16 @@ func start(p_main: Node) -> void:
 	var peer: MultiplayerPeer
 	var err := OK
 	if Game.p2p:
-		var rtc := WebRTCMultiplayerPeer.new()
-		peer = rtc
-		_p2p = P2P.new()
-		_p2p.name = "P2P"
-		add_child(_p2p)
-		_p2p.failed.connect(_p2p_failed)
-		if Game.net_mode == "host":
-			err = rtc.create_server()
-			status = "Host (WebRTC) - Code wird erzeugt ..."
+		# Die Verbindung steht schon: sie kommt aus der Lobby im Hauptmenü (LobbyNet) und bleibt beim Szenenwechsel erhalten.
+		peer = multiplayer.multiplayer_peer
+		if peer == null:
+			err = ERR_UNCONFIGURED
+		elif Game.net_mode == "host":
+			status = "Host (WebRTC)"
 			slot = 1
 			_join_ms = Time.get_ticks_msec()
-			_p2p.host_ready.connect(_p2p_host_ready)
 		else:
-			var my_id := randi_range(2, 0x3FFFFFFF)
-			err = rtc.create_client(my_id)
-			status = "verbinde mit Code %s ..." % Game.join_code
-			_p2p.setup_client(rtc, my_id, Game.join_code, Game.signal_url)
+			status = "Lobby-Verbindung steht, warte auf den Host ..."
 	else:
 		var wsp := WebSocketMultiplayerPeer.new()
 		wsp.handshake_timeout = 30.0   # langsame Geräte brauchen beim Start länger
@@ -208,7 +201,7 @@ func start(p_main: Node) -> void:
 	if err != OK:
 		status = "Netzwerkfehler %d" % err
 		if Game.p2p:
-			_p2p_failed("WebRTC ist hier nicht verfügbar (Fehler %d). Bitte im Browser spielen." % err)
+			_p2p_failed("Die Verbindung zur Lobby ist abgerissen.")
 		return
 	# Anmeldung VOR dem eigentlichen Verbinden (SceneMultiplayer-Auth): Solange ein Gerät das
 	# Passwort nicht bewiesen hat, bekommt es keine RPCs, keine Positionen und der Server leitet
@@ -218,9 +211,8 @@ func start(p_main: Node) -> void:
 		sm.auth_timeout = 15.0
 		sm.auth_callback = _on_auth
 		sm.peer_authenticating.connect(_on_peer_authenticating)
-	multiplayer.multiplayer_peer = peer
-	if Game.p2p and Game.net_mode == "host":
-		_p2p.setup_host(peer as WebRTCMultiplayerPeer, Game.signal_url)
+	if not Game.p2p:
+		multiplayer.multiplayer_peer = peer
 	if Game.net_mode == "host":
 		Leaderboard.load_file()
 	if Game.net_mode == "host" and not OS.has_feature("web"):
@@ -228,6 +220,18 @@ func start(p_main: Node) -> void:
 		add_child(wh)
 		if wh.start():
 			status += " · Browser-Adresse: http://<deine-IP>:%d" % WebHost.http_port
+	if Game.p2p:
+		var ln := LobbyNet.instance
+		p2p_code = Game.join_code if Game.net_mode != "host" else (ln.code if ln != null else "")
+		if Game.net_mode == "host":
+			if main.player != null:
+				main.player.hud.set_invite(p2p_code)
+			_make_lobby(p2p_code, true)
+			if ln != null:
+				ln.world_ready_now()
+			print("P2P-Code: ", p2p_code)
+		else:
+			_pending_login = true
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -241,8 +245,8 @@ func start(p_main: Node) -> void:
 
 # ---------- WebRTC (Host im Browser, Beitritt per Code) ----------
 
-var _p2p: P2P = null
 var p2p_code: String = ""          # Spiel-Code zum Weitergeben (nur im WebRTC-Modus)
+var _pending_login: bool = false
 
 
 var lobby: Lobby = null
@@ -254,14 +258,14 @@ func _make_lobby(code: String, host: bool) -> void:
 		lobby = Lobby.new()
 		lobby.name = "Lobby"
 		add_child(lobby)
-		lobby.copy_invite.connect(func() -> void: _do_copy(invite_text(), "Einladung kopiert - jetzt an deine Freunde schicken."))
+		lobby.copy_invite.connect(func() -> void: _do_copy(LobbyNet.invite_text(p2p_code), "Einladung kopiert - jetzt an deine Freunde schicken."))
 		lobby.copy_code.connect(func() -> void: _do_copy(p2p_code, "Code kopiert: %s" % p2p_code))
 	lobby.build(code, host)
 	lobby.set_players(_player_names())
 
 
 func _do_copy(text: String, ok_msg: String) -> void:
-	if _copy_text(text):
+	if LobbyNet.copy_text(text):
 		lobby.show_feedback(ok_msg, true)
 	else:
 		lobby.show_feedback("Kopieren geht hier nicht - sag deinen Freunden diesen Code: %s" % p2p_code, false)
@@ -276,16 +280,6 @@ func _player_names() -> Array:
 	return l
 
 
-func _p2p_host_ready(code: String) -> void:
-	p2p_code = code
-	status = "Host (WebRTC) - Code %s" % code
-	print("P2P-Code: ", code)
-	if main.player != null:
-		main.player.hud.set_invite(code)
-	_make_lobby(code, true)
-	lobby.open()
-
-
 func _p2p_failed(msg: String) -> void:
 	status = msg
 	Game.login_error = msg
@@ -295,30 +289,6 @@ func _p2p_failed(msg: String) -> void:
 		if is_inside_tree():
 			multiplayer.multiplayer_peer = null
 			get_tree().change_scene_to_file("res://menu.tscn"))
-
-
-## Einladungstext: auf eigenem Hosting ein Link (?join=CODE), auf itch.io Seite + Code (dort kann ein Link keinen Code mitgeben).
-func invite_text() -> String:
-	if p2p_code == "":
-		return ""
-	if OS.has_feature("web"):
-		var top: bool = bool(JavaScriptBridge.eval("window.top === window"))
-		if top:
-			var base := str(JavaScriptBridge.eval("window.location.origin + window.location.pathname"))
-			return "Komm in mein Spiel (Three in the Wild): %s?join=%s" % [base, p2p_code]
-		var page := str(JavaScriptBridge.eval("document.referrer || ''"))
-		if page != "":
-			return "Komm in mein Spiel (Three in the Wild): %s - Code: %s" % [page, p2p_code]
-	return "Three in the Wild - Spiel-Code: %s" % p2p_code
-
-
-## In die Zwischenablage kopieren. Im Browser (auch im itch-Iframe) klappt document.execCommand, navigator.clipboard ist dort oft gesperrt.
-func _copy_text(text: String) -> bool:
-	if OS.has_feature("web"):
-		var js := "(function(t){ var ok = false; try { var ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, t.length); ok = document.execCommand('copy'); document.body.removeChild(ta); } catch (e) { ok = false; } try { var c = document.querySelector('canvas'); if (c) c.focus(); } catch (e) {} if (!ok && navigator.clipboard) { navigator.clipboard.writeText(t).catch(function(){}); } return ok; })(%s)" % JSON.stringify(text)
-		return bool(JavaScriptBridge.eval(js, true))
-	DisplayServer.clipboard_set(text)
-	return true
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
@@ -456,9 +426,8 @@ func is_host() -> bool:
 func _on_connected() -> void:
 	connected = true
 	status = "verbunden"
-	if _p2p != null and not _p2p.is_host:
+	if Game.p2p and not is_host():
 		print("P2P: verbunden mit Host")
-		_p2p.close_signaling()
 		p2p_code = Game.join_code
 		if main.player != null:
 			main.player.hud.set_invite(p2p_code)
@@ -650,6 +619,9 @@ func assign_slot(s: int, snap: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
+	if _pending_login and LobbyNet.instance != null and LobbyNet.instance.host_ready:
+		_pending_login = false
+		_on_connected()
 	if lobby != null and lobby.visible:
 		_lobby_t -= delta
 		if _lobby_t <= 0.0:

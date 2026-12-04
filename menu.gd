@@ -413,6 +413,8 @@ func _ready() -> void:
 		var sg := str(JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('signal') || ''"))
 		if sg.begins_with("ws"):
 			Game.signal_url = sg
+	if LobbyNet.instance != null and is_instance_valid(LobbyNet.instance):
+		LobbyNet.instance.leave()      # alte Lobby-Verbindung aufräumen
 	Game.apply_quality(get_window())
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -806,10 +808,93 @@ func _name_ok() -> bool:
 	return true
 
 
+var _lobby: Lobby = null
+var _ln: LobbyNet = null
+
+
+func _bind_lobby_net() -> LobbyNet:
+	if _ln == null:
+		_ln = LobbyNet.ensure(get_tree())
+		_ln.changed.connect(_lobby_changed)
+		_ln.code_ready.connect(func(c: String) -> void:
+			if _lobby != null:
+				_lobby.set_code(c))
+		_ln.joined.connect(func() -> void: _show_lobby(false))
+		_ln.started.connect(_launch_from_lobby)
+		_ln.lost.connect(_lobby_lost)
+	return _ln
+
+
+func _lobby_lines() -> Array:
+	var out: Array = []
+	for p in _ln.players:
+		var tag := " (Host)" if int(p["id"]) == 1 else ""
+		var me := " (du)" if (_ln.is_host and int(p["id"]) == 1) or (not _ln.is_host and str(p["name"]) == _ln.my_name and int(p["id"]) == multiplayer.get_unique_id()) else ""
+		out.append("%s%s%s  -  %s" % [p["name"], tag, me, p["char"]])
+	return out
+
+
+func _lobby_changed() -> void:
+	if _lobby != null:
+		_lobby.set_players(_lobby_lines())
+
+
+func _show_lobby(host: bool) -> void:
+	if _lobby == null:
+		_lobby = Lobby.new()
+		_lobby.name = "Lobby"
+		add_child(_lobby)
+		_lobby.start_pressed.connect(func() -> void: _ln.request_start())
+		_lobby.leave_pressed.connect(_lobby_leave)
+		_lobby.copy_invite.connect(func() -> void: _lobby_copy(LobbyNet.invite_text(_ln.code), "Einladung kopiert - jetzt an deine Freunde schicken."))
+		_lobby.copy_code.connect(func() -> void: _lobby_copy(_ln.code, "Code kopiert: %s" % _ln.code))
+	_lobby.build(_ln.code, host, Lobby.Mode.MENU_HOST if host else Lobby.Mode.MENU_CLIENT)
+	_lobby.set_players(_lobby_lines())
+	_lobby.open()
+	_set_status("", false)
+
+
+func _lobby_copy(text: String, ok_msg: String) -> void:
+	var ok := LobbyNet.copy_text(text)
+	_lobby.show_feedback(ok_msg if ok else "Kopieren geht hier nicht - sag deinen Freunden diesen Code: %s" % _ln.code, ok)
+
+
+func _lobby_leave() -> void:
+	if _ln != null:
+		_ln.leave()
+	if _lobby != null:
+		_lobby.close()
+		_lobby.queue_free()
+		_lobby = null
+	_busy = false
+	join_btn.disabled = false
+
+
+func _lobby_lost(msg: String) -> void:
+	if _ln != null and _ln.in_game:
+		return
+	if _lobby != null:
+		_lobby.close()
+		_lobby.queue_free()
+		_lobby = null
+	_busy = false
+	_set_status(msg, true)
+
+
+func _launch_from_lobby() -> void:
+	if _ln == null:
+		return
+	_ln.in_game = true
+	if _lobby != null:
+		_lobby.visible = false
+	_start("host" if _ln.is_host else "join", true, _ln.code)
+
+
 func _on_p2p_host() -> void:
 	if _busy or not _name_ok():
 		return
-	_start("host", true, "")
+	_bind_lobby_net().host(name_edit.text.strip_edges(), ORDER[selected])
+	_show_lobby(true)
 
 
 func _on_p2p_join() -> void:
@@ -821,7 +906,9 @@ func _on_p2p_join() -> void:
 		code_edit.grab_focus()
 		_shake(code_edit)
 		return
-	_start("join", true, c)
+	_busy = true
+	_set_status("Verbinde mit %s …" % c, false)
+	_bind_lobby_net().join(c, name_edit.text.strip_edges(), ORDER[selected])
 
 
 func _on_solo() -> void:

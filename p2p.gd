@@ -22,6 +22,8 @@ var _ws: WebSocketPeer = WebSocketPeer.new()
 var _my_sig: String = ""
 var _token: String = ""
 var _open: bool = false
+var _was_open: bool = false
+var _retrying: bool = false
 var _hb: float = 0.0
 var _ws_started: bool = false
 var _retry: int = 0
@@ -112,13 +114,15 @@ func _process(delta: float) -> void:
 					_hb = HEARTBEAT_S
 					_send({"type": "HEARTBEAT"})
 		WebSocketPeer.STATE_CLOSED:
-			if _open and is_host and _retry < 20:
+			if is_host and _was_open:
 				# Verbindung zum Broker verloren: neu anmelden (gleiche ID und Token), laufende Spiele bleiben bestehen
-				_retry += 1
-				_ws_started = false
-				get_tree().create_timer(2.0).timeout.connect(func() -> void:
-					if not _done:
-						_connect_ws(_my_sig))
+				if not _retrying:
+					_retrying = true
+					_ws_started = false
+					get_tree().create_timer(3.0).timeout.connect(func() -> void:
+						_retrying = false
+						if not _done:
+							_connect_ws(_my_sig))
 			elif not _open:
 				_fail("Der Vermittlungsdienst ist nicht erreichbar.")
 			elif not is_host and not _rtc_connected():
@@ -153,6 +157,7 @@ func _on_message(text: String) -> void:
 	match type:
 		"OPEN":
 			_open = true
+			_was_open = true
 			_hb = HEARTBEAT_S
 			_t = 0.0
 			if is_host:
