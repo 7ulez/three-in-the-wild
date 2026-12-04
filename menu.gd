@@ -22,6 +22,10 @@ const PERK_H := 72.0
 var name_edit: LineEdit
 var pw_edit: LineEdit
 var show_btn: Button
+var code_edit: LineEdit = null
+var host_btn: Button = null
+var server_box: VBoxContainer = null
+var _prefill_code: String = ""
 var join_btn: Button
 var solo_btn: Button
 var status: Label
@@ -405,6 +409,10 @@ func _ready() -> void:
 			Game.low = true
 		if bool(JavaScriptBridge.eval("window.location.search.includes('high')")):
 			Game.low = false
+		_prefill_code = P2P.normalize(str(JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('join') || ''")))
+		var sg := str(JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('signal') || ''"))
+		if sg.begins_with("ws"):
+			Game.signal_url = sg
 	Game.apply_quality(get_window())
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -504,10 +512,45 @@ func _ready() -> void:
 		cr.add_child(c)
 		cards.append(c)
 
-	box.add_child(_caption("PASSWORT"))
+	# Browser: Spiel hosten (Code) oder per Code beitreten - ohne Server und ohne Passwort (WebRTC)
+	if OS.has_feature("web"):
+		host_btn = Button.new()
+		host_btn.text = "SPIEL HOSTEN"
+		host_btn.custom_minimum_size = Vector2(0, 52)
+		host_btn.add_theme_font_size_override("font_size", 22)
+		UI.primary_button(host_btn)
+		host_btn.pressed.connect(_on_p2p_host)
+		box.add_child(host_btn)
+		box.add_child(_caption("ODER MIT CODE BEITRETEN"))
+		var cr2 := HBoxContainer.new()
+		cr2.add_theme_constant_override("separation", 8)
+		box.add_child(cr2)
+		code_edit = LineEdit.new()
+		code_edit.placeholder_text = "Code vom Host, z. B. HECHT-4821"
+		code_edit.custom_minimum_size = Vector2(0, 46)
+		code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		code_edit.text = _prefill_code
+		code_edit.text_submitted.connect(func(_t: String) -> void: _on_p2p_join())
+		code_edit.text_changed.connect(func(_t: String) -> void: _set_status("", false))
+		cr2.add_child(code_edit)
+		var jb := Button.new()
+		jb.text = "Beitreten"
+		jb.custom_minimum_size = Vector2(120, 46)
+		jb.pressed.connect(_on_p2p_join)
+		cr2.add_child(jb)
+
+	# Server mit Passwort (Docker/Unraid): im Browser nur sichtbar, wenn die Seite von so einem Server kommt
+	server_box = VBoxContainer.new()
+	server_box.add_theme_constant_override("separation", 9)
+	server_box.visible = not OS.has_feature("web")
+	box.add_child(server_box)
+	if OS.has_feature("web"):
+		server_box.add_child(_caption("ODER AUF DEM SERVER (PASSWORT)"))
+	else:
+		server_box.add_child(_caption("PASSWORT"))
 	var pr := HBoxContainer.new()
 	pr.add_theme_constant_override("separation", 8)
-	box.add_child(pr)
+	server_box.add_child(pr)
 	pw_edit = LineEdit.new()
 	pw_edit.secret = true
 	pw_edit.placeholder_text = "Passwort eingeben"
@@ -531,12 +574,12 @@ func _ready() -> void:
 	join_btn.add_theme_font_size_override("font_size", 22)
 	UI.primary_button(join_btn)
 	join_btn.pressed.connect(_on_join)
-	box.add_child(join_btn)
+	server_box.add_child(join_btn)
 
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.custom_minimum_size = Vector2(0, 22)
+	status.custom_minimum_size = Vector2(0, 18)
 	status.add_theme_font_size_override("font_size", 16)
 	box.add_child(status)
 
@@ -678,10 +721,10 @@ func _probe_server() -> void:
 			else:
 				var hn: Variant = JavaScriptBridge.eval("window.location.hostname")
 				Game.host_ip = str(hn)
+			server_box.visible = true
 			_update_dot()
 		else:
-			server_dot.text = "● Server nicht erreichbar"
-			server_dot.add_theme_color_override("font_color", ERR))
+			server_dot.text = "")
 	var origin: Variant = JavaScriptBridge.eval("window.location.origin")
 	req.request(str(origin) + "/wsurl")
 
@@ -752,6 +795,33 @@ func _check_failed(msg: String) -> void:
 	_busy = false
 	join_btn.disabled = false
 	_set_status(msg, true)
+
+
+func _name_ok() -> bool:
+	if name_edit.text.strip_edges() == "":
+		_set_status("Bitte gib einen Namen ein.", true)
+		name_edit.grab_focus()
+		_shake(name_edit)
+		return false
+	return true
+
+
+func _on_p2p_host() -> void:
+	if _busy or not _name_ok():
+		return
+	_start("host", true, "")
+
+
+func _on_p2p_join() -> void:
+	if _busy or not _name_ok():
+		return
+	var c := P2P.normalize(code_edit.text)
+	if c.length() < 4:
+		_set_status("Bitte gib den Code vom Host ein (z. B. HECHT-4821).", true)
+		code_edit.grab_focus()
+		_shake(code_edit)
+		return
+	_start("join", true, c)
 
 
 func _on_solo() -> void:
@@ -851,13 +921,16 @@ func _update_music_btn() -> void:
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
-	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_M and not (name_edit != null and name_edit.has_focus()) and not (pw_edit != null and pw_edit.has_focus()):
+	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_M and not (name_edit != null and name_edit.has_focus()) and not (pw_edit != null and pw_edit.has_focus()) and not (code_edit != null and code_edit.has_focus()):
 		_toggle_music()
 
 
-func _start(mode: String) -> void:
+func _start(mode: String, p2p: bool = false, code: String = "") -> void:
+	_busy = true
 	Game.reset()
 	Game.net_mode = mode
+	Game.p2p = p2p
+	Game.join_code = code
 	Game.player_name = name_edit.text.strip_edges() if name_edit.text.strip_edges() != "" else "Spieler"
 	Game.start_char = ORDER[selected]
 	if _adv_edit != null and _adv_edit.text.strip_edges() != "":

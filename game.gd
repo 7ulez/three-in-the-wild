@@ -83,6 +83,9 @@ static var password: String = ""
 static var login_error: String = ""    # Meldung fürs Menü nach abgelehntem Login
 static var dedicated: bool = false     # Server ohne Fenster/Spieler (Docker)
 static var ws_url: String = ""         # vom Server vorgegebene WebSocket-Adresse (Browser)
+static var p2p: bool = false           # Mehrspieler per WebRTC (Host im Browser, Beitritt per Code, kein Passwort)
+static var join_code: String = ""      # Code des Hosts (nur beim Beitreten)
+static var signal_url: String = ""     # eigener PeerJS-Broker (sonst der öffentliche)
 
 # Rezept Chili con Carne (Reihenfolge!)
 const RECIPE: Array = ["Zwiebeln", "Hackfleisch", "Knoblauch", "Tomatenmark", "Gehackte Tomaten",
@@ -146,6 +149,8 @@ static func clock_text() -> String:
 
 
 static func reset() -> void:
+	p2p = false
+	join_code = ""
 	camp_claimed = false
 	camp_name = ""
 	tents.clear()

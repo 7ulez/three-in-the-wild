@@ -105,6 +105,9 @@ Tageszeit steht oben in der Mitte. Ein Spieltag dauert wie in Minecraft ca. 17 M
 Gesundheit, Hunger, Blase, Darm-Barometer (füllt sich zufällig schnell oder langsam). Das Darm-Barometer füllt sich etwa einmal pro Spieltag, schneller nach Bier und Chili. Voll = dringend in den Wald (mindestens 22 m vom Lager, nicht am See/Parkplatz). Bier macht betrunken (Torkeln, Kamerawackeln, Stolpern, Unschärfe), Wasser hilft etwas.
 
 ## Mehrspieler (bis zu 4, Platz 4 heißt "Gast")
+**Im Browser (z. B. itch.io), ohne eigenen Server:** Im Anmeldebildschirm "Spiel hosten" wählen. Der Host bekommt einen Code (z. B. `HECHT-4821`, oben links im Spiel, Taste K kopiert die Einladung). Die anderen tragen den Code bei "Mit Code beitreten" ein, auf eigenem Hosting geht auch der Link mit `?join=CODE`. Kein Passwort. Der Spielverkehr läuft per WebRTC direkt zwischen den Browsern; nur zum Verbindungsaufbau wird der öffentliche PeerJS-Broker (`0.peerjs.com`) genutzt, ein eigener lässt sich mit `?signal=wss://...` angeben. Wenn der Host das Spiel verlässt, ist die Runde vorbei.
+
+**Mit Server (Docker/Unraid oder PC-Host):**
 Übers Internet: Alle installieren Tailscale (kostenloses VPN) und melden sich im selben Tailnet an. Einer wählt "Hosten", die anderen "Beitreten" mit der Tailscale-IP des Hosts (100.x.x.x), Port 24680 (TCP, WebSocket). Im selben WLAN reicht die lokale IP.
 Synchronisiert: Mitspieler (Figur, Name, Position, Animationen, Hosen-Verfärbung), Tageszeit, Wetter, Lagerwahl, Zelte, aufgestellte Gegenstände, Radio (an/aus, Sender, Lautstärke), Abschüsse samt Blutlache, Bestenliste, Schlafen.
 Noch NICHT synchronisiert: herumliegende/getragene Gegenstände, Feuer- und Kochtopf-Zustand, Fische im Drill, Nutria, Tiere (jeder Spieler simuliert sie lokal), Fallen, Pilze, Kackhaufen.

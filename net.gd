@@ -168,33 +168,59 @@ func start(p_main: Node) -> void:
 	main = p_main
 	instance = self
 	name = "Net"
-	var peer := WebSocketMultiplayerPeer.new()
-	peer.handshake_timeout = 30.0   # langsame Geräte brauchen beim Start länger
+	var peer: MultiplayerPeer
 	var err := OK
-	if Game.net_mode == "host":
-		err = peer.create_server(Game.port)
-		status = "Host (Port %d)" % Game.port
-		slot = 1
-		_join_ms = Time.get_ticks_msec()
+	if Game.p2p:
+		var rtc := WebRTCMultiplayerPeer.new()
+		peer = rtc
+		_p2p = P2P.new()
+		_p2p.name = "P2P"
+		add_child(_p2p)
+		_p2p.failed.connect(_p2p_failed)
+		if Game.net_mode == "host":
+			err = rtc.create_server()
+			status = "Host (WebRTC) - Code wird erzeugt ..."
+			slot = 1
+			_join_ms = Time.get_ticks_msec()
+			_p2p.host_ready.connect(_p2p_host_ready)
+		else:
+			var my_id := randi_range(2, 0x3FFFFFFF)
+			err = rtc.create_client(my_id)
+			status = "verbinde mit Code %s ..." % Game.join_code
+			_p2p.setup_client(rtc, my_id, Game.join_code, Game.signal_url)
 	else:
-		var url: String = Game.host_ip
-		if Game.ws_url != "":
-			url = Game.ws_url
-		if not url.contains("://"):
-			url = "ws://%s:%d" % [url, Game.port]
-		err = peer.create_client(url)
-		status = "verbinde mit %s ..." % url
+		var wsp := WebSocketMultiplayerPeer.new()
+		wsp.handshake_timeout = 30.0   # langsame Geräte brauchen beim Start länger
+		peer = wsp
+		if Game.net_mode == "host":
+			err = wsp.create_server(Game.port)
+			status = "Host (Port %d)" % Game.port
+			slot = 1
+			_join_ms = Time.get_ticks_msec()
+		else:
+			var url: String = Game.host_ip
+			if Game.ws_url != "":
+				url = Game.ws_url
+			if not url.contains("://"):
+				url = "ws://%s:%d" % [url, Game.port]
+			err = wsp.create_client(url)
+			status = "verbinde mit %s ..." % url
 	if err != OK:
 		status = "Netzwerkfehler %d" % err
+		if Game.p2p:
+			_p2p_failed("WebRTC ist hier nicht verfügbar (Fehler %d). Bitte im Browser spielen." % err)
 		return
 	# Anmeldung VOR dem eigentlichen Verbinden (SceneMultiplayer-Auth): Solange ein Gerät das
 	# Passwort nicht bewiesen hat, bekommt es keine RPCs, keine Positionen und der Server leitet
 	# nichts von ihm an die anderen weiter.
 	var sm := multiplayer as SceneMultiplayer
-	sm.auth_timeout = 15.0
-	sm.auth_callback = _on_auth
-	sm.peer_authenticating.connect(_on_peer_authenticating)
+	if not Game.p2p:
+		sm.auth_timeout = 15.0
+		sm.auth_callback = _on_auth
+		sm.peer_authenticating.connect(_on_peer_authenticating)
 	multiplayer.multiplayer_peer = peer
+	if Game.p2p and Game.net_mode == "host":
+		_p2p.setup_host(peer as WebRTCMultiplayerPeer, Game.signal_url)
 	if Game.net_mode == "host":
 		Leaderboard.load_file()
 	if Game.net_mode == "host" and not OS.has_feature("web"):
@@ -211,6 +237,54 @@ func start(p_main: Node) -> void:
 	multiplayer.server_disconnected.connect(func() -> void:
 		if not (status.begins_with("Falsches") or status.begins_with("Das Spiel ist voll") or status.begins_with("Der Server ist noch nicht")):
 			status = "Host hat das Spiel verlassen")
+
+
+# ---------- WebRTC (Host im Browser, Beitritt per Code) ----------
+
+var _p2p: P2P = null
+var p2p_code: String = ""          # Spiel-Code zum Weitergeben (nur im WebRTC-Modus)
+
+
+func _p2p_host_ready(code: String) -> void:
+	p2p_code = code
+	status = "Host (WebRTC) - Code %s" % code
+	print("P2P-Code: ", code)
+	if main.player != null:
+		main.player.hud.set_invite(code)
+		main.player.toast("Dein Spiel-Code: %s  (K = Einladung kopieren)" % code, 8.0)
+
+
+func _p2p_failed(msg: String) -> void:
+	status = msg
+	Game.login_error = msg
+	if main.player != null:
+		main.player.toast(msg, 6.0)
+	get_tree().create_timer(1.5).timeout.connect(func() -> void:
+		if is_inside_tree():
+			multiplayer.multiplayer_peer = null
+			get_tree().change_scene_to_file("res://menu.tscn"))
+
+
+## Einladungstext: auf eigenem Hosting ein Link (?join=CODE), auf itch.io Seite + Code (dort kann ein Link keinen Code mitgeben).
+func invite_text() -> String:
+	if p2p_code == "":
+		return ""
+	if OS.has_feature("web"):
+		var top: bool = bool(JavaScriptBridge.eval("window.top === window"))
+		if top:
+			var base := str(JavaScriptBridge.eval("window.location.origin + window.location.pathname"))
+			return "Komm in mein Spiel (Three in the Wild): %s?join=%s" % [base, p2p_code]
+		var page := str(JavaScriptBridge.eval("document.referrer || ''"))
+		if page != "":
+			return "Komm in mein Spiel (Three in the Wild): %s - Code: %s" % [page, p2p_code]
+	return "Three in the Wild - Spiel-Code: %s" % p2p_code
+
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if p2p_code != "" and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_K:
+		DisplayServer.clipboard_set(invite_text())
+		if main.player != null:
+			main.player.toast("Einladung kopiert - jetzt an deine Freunde schicken.", 3.0)
 
 
 # ---------- Anmeldung (Passwort) ----------
@@ -343,6 +417,12 @@ func is_host() -> bool:
 func _on_connected() -> void:
 	connected = true
 	status = "verbunden"
+	if _p2p != null and not _p2p.is_host:
+		print("P2P: verbunden mit Host")
+		_p2p.close_signaling()
+		p2p_code = Game.join_code
+		if main.player != null:
+			main.player.hud.set_invite(p2p_code)
 	rpc_id(1, "login", Game.password)
 	get_tree().create_timer(2.5).timeout.connect(func() -> void:
 		var mine := Leaderboard.my_load()
@@ -369,6 +449,9 @@ func login(pw: String) -> void:
 	if not is_host():
 		return
 	var id := multiplayer.get_remote_sender_id()
+	if Game.p2p:
+		_admit(id)
+		return
 	if not password_ok(pw):
 		rpc_id(id, "denied", "Falsches Passwort." if Game.password != "" else "Der Server ist noch nicht eingerichtet (kein Passwort gesetzt).")
 		get_tree().create_timer(0.5).timeout.connect(func() -> void:
@@ -379,7 +462,8 @@ func login(pw: String) -> void:
 
 
 func _on_peer_connected(_id: int) -> void:
-	pass    # Platz gibt es erst nach dem Login (Passwort)
+	if Game.p2p:
+		print("P2P: Peer verbunden ", _id)    # Platz gibt es erst nach dem Login (Passwort)
 
 
 func _admit(id: int) -> void:
@@ -399,7 +483,10 @@ func _admit(id: int) -> void:
 		return
 	var av := _get_avatar(id)
 	av.set_meta("slot", s)
-	rpc_id(id, "assign_slot", s, _snapshot())
+	var snap := _snapshot()
+	if Game.p2p:
+		print("P2P: Snapshot ", var_to_bytes(snap).size(), " Bytes")
+	rpc_id(id, "assign_slot", s, snap)
 	rpc_id(id, "lb_sync", Leaderboard.entries)
 	if main.player != null:
 		main.player.toast("Mitspieler %d ist beigetreten." % s, 3.0)

@@ -142,6 +142,18 @@ func key_chip(key: String, valid: bool = true) -> Control:
 
 # ---------------------------------------------------------------- oben links
 
+var _invite_panel: Control = null
+var _invite_label: Label = null
+
+
+## Spiel-Code (WebRTC-Mehrspieler) dauerhaft oben links anzeigen.
+func set_invite(code: String) -> void:
+	if _invite_panel == null:
+		return
+	_invite_label.text = "SPIEL-CODE  %s\nK = Einladung kopieren" % code
+	_invite_panel.visible = code != ""
+
+
 func _build_top_left() -> void:
 	_tl = VBoxContainer.new()
 	_tl.position = Vector2(14, 12)
@@ -162,6 +174,11 @@ func _build_top_left() -> void:
 	v.add_child(_pack_l2)
 	pk.add_child(v)
 	_tl.add_child(pk)
+	_invite_panel = _panel(UI.PAPER, 12, 3.0, Vector4(12, 6, 12, 6))
+	_invite_label = _lbl("", 13, UI.INK, UI.f_mono)
+	_invite_panel.add_child(_invite_label)
+	_invite_panel.visible = false
+	_tl.add_child(_invite_panel)
 
 
 # ---------------------------------------------------------------- Uhr
